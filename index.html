@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Tell the Time</title>
+  <link rel="stylesheet" href="style.css">
+  <style>:root { --bg: #2e4a5a; --accent: #f2a83a; }</style>
+</head>
+<body>
+  <main id="game-container">
+    <canvas id="game" aria-label="Tell the Time game area"></canvas>
+
+    <div class="topbar">
+      <button id="pause-btn" class="icon-btn" type="button" aria-label="Pause"></button>
+      <button id="mute-btn" class="icon-btn" type="button" aria-label="Mute"></button>
+    </div>
+
+    <!-- Menu / pausa / fine partita -->
+    <div id="overlay" class="overlay">
+      <div class="overlay-content">
+        <h1 id="overlay-title"></h1>
+        <p id="overlay-text"></p>
+        <div id="overlay-choices"></div>
+        <div id="overlay-buttons"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Percorsi SEMPRE relativi: il gioco viene pubblicato in /<nome-repo>/play/ -->
+  <script>window.PP_INFO = {"howToPlay": "Read the clock: look at the hands and tap the time they show. Set the clock: drag the minute hand and the hour hand to the given time, then press Check. Ten questions per round.", "controls": [{"input": "Tap an answer", "action": "Choose the time"}, {"input": "Drag a hand", "action": "Move the clock hands"}, {"input": "1-4", "action": "Answer with the keyboard"}, {"input": "Enter", "action": "Check the clock"}, {"input": "Esc / P", "action": "Pause"}], "tips": ["The short hand shows the hour, the long hand shows the minutes.", "When the long hand points at 6, it is half past.", "Each number on the dial is five minutes for the long hand.", "Past a half hour the short hand is closer to the next hour."]};</script>
+  <script src="kit.js"></script>
+  <script src="art.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

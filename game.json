@@ -1,0 +1,68 @@
+{
+  "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
+  "title": "Tell the Time",
+  "description": "Learn to read an analogue clock: pick the right time or drag the hands, from o'clock to any minute. Free educational clock game in your browser.",
+  "about": "Tell the Time helps children and beginners learn to read a traditional analogue clock. A handsome wall clock with a wooden case, a cream dial and a glass front hangs on a papered wall, with its second hand quietly ticking round.\n\nIn Read the clock, the hands show a time and you choose the right answer from four. Answers are written in digits like 3:15 or in words like quarter past three, so both ways of telling the time are practised. In Set the clock, you are given a time and must drag the long red minute hand and the short hour hand into place yourself; as the minute hand goes round, the hour hand moves along with it just like a real clock.\n\nStart with o'clock times, then move on to half past, quarters, five-minute steps and finally any minute. On the easier levels the minutes are printed around the rim as a helper. Each round has ten questions and earns up to three stars.",
+  "howToPlay": "Read the clock: look at the hands and tap the time they show. Set the clock: drag the minute hand and the hour hand to the given time, then press Check. Ten questions per round.",
+  "controls": [
+    {
+      "input": "Tap an answer",
+      "action": "Choose the time"
+    },
+    {
+      "input": "Drag a hand",
+      "action": "Move the clock hands"
+    },
+    {
+      "input": "1-4",
+      "action": "Answer with the keyboard"
+    },
+    {
+      "input": "Enter",
+      "action": "Check the clock"
+    },
+    {
+      "input": "Esc / P",
+      "action": "Pause"
+    }
+  ],
+  "tips": [
+    "The short hand shows the hour, the long hand shows the minutes.",
+    "When the long hand points at 6, it is half past.",
+    "Each number on the dial is five minutes for the long hand.",
+    "Past a half hour the short hand is closer to the next hour."
+  ],
+  "faq": [
+    {
+      "question": "Is Tell the Time free to play?",
+      "answer": "Yes. Tell the Time is free and runs in your browser, with no download or account."
+    },
+    {
+      "question": "What age is it for?",
+      "answer": "It suits children learning to tell the time at school, usually from about five to nine years old, and anyone who wants to practise."
+    },
+    {
+      "question": "Does it use 12 or 24 hour time?",
+      "answer": "It uses the 12-hour times shown on an analogue clock, written in digits and in words."
+    }
+  ],
+  "category": "Educational",
+  "tags": [
+    "clock",
+    "time",
+    "learning",
+    "kids",
+    "educational"
+  ],
+  "author": "PewPlay",
+  "playMode": "SinglePlayer",
+  "orientation": "any",
+  "cover": "cover.jpg",
+  "screenshots": [
+    "screenshots/1.jpg",
+    "screenshots/2.jpg",
+    "screenshots/3.jpg"
+  ],
+  "added": "2026-12-01",
+  "draft": false
+}
