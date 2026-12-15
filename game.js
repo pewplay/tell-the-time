@@ -1,205 +1,685 @@
 // ================================================================
-//  TELL THE TIME — PewPlay
-//  @bg #2e4a5a
-//  @accent #f2a83a
-//  @files art.js
+//  TELL THE TIME — PewPlay (originale PewPlay, revisione 15/12/2026)
 //  Imparare a leggere l'orologio: un vero orologio da parete con
 //  cassa in legno e vetro. Due giochi: leggere l'ora (scegli la
 //  risposta giusta, in cifre o a parole) e regolare le lancette
-//  trascinandole. Difficoltà dalle ore intere ai singoli minuti.
+//  trascinandole, coi pulsanti o con le frecce. Cinque livelli
+//  dalle ore intere ai singoli minuti, 10 domande, stelle 5/8/10.
+//  Guscio comune pp-start/pp-panel, carta domanda DOM con pulsanti
+//  veri, spiegazione dopo ogni risposta, pulsante Hint, tema
+//  chiaro/scuro. Vecchie chiavi localStorage preservate:
+//  mode, level, best<mode><level>, done, played, muted.
 // ================================================================
 (function () {
   'use strict';
-  const { clamp, sfx, store, lerp, rand } = PP;
-  const A = PP.art;
-  const GAME_ID = 'tell-the-time';
-  const LEVELS = [{ label: "O'clock", step: 60 }, { label: 'Half past', step: 30 }, { label: 'Quarters', step: 15 }, { label: '5 minutes', step: 5 }, { label: 'Any minute', step: 1 }];
-  const QN = 10;
-  const WORDS = ['twelve', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 
-  let mode = 0, level = 2, frozen = false;
-  let G = null, geo = {};
+  var LEVELS = [
+    { label: "O'clock", short: "O'clock", step: 60 },
+    { label: 'Half past', short: 'Half', step: 30 },
+    { label: 'Quarters', short: 'Quarters', step: 15 },
+    { label: '5 minutes', short: '5 min', step: 5 },
+    { label: 'Any minute', short: 'Any', step: 1 }
+  ];
+  var QN = 10;
+  var WORDS = ['twelve', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+  var NUMS = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty', 'twenty-one', 'twenty-two', 'twenty-three', 'twenty-four', 'twenty-five', 'twenty-six', 'twenty-seven', 'twenty-eight', 'twenty-nine'];
+  var REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  const fmt = (h, m) => `${h}:${String(m).padStart(2, '0')}`;
+  var store = {
+    get: function (k, d) {
+      try { var v = localStorage.getItem('tell-the-time:' + k); return v === null ? d : JSON.parse(v); }
+      catch (e) { return d; }
+    },
+    set: function (k, v) {
+      try { localStorage.setItem('tell-the-time:' + k, JSON.stringify(v)); } catch (e) { /* storage pieno o bloccato */ }
+    }
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var canvas = $('game'), ctx = canvas.getContext('2d');
+  var ui = {
+    hud: $('hud'), hudQ: $('hud-q'), hudDots: $('hud-dots'), hudRight: $('hud-right'), hudStreak: $('hud-streak'),
+    corner: $('corner'), btnPause: $('btn-pause'), btnSound: $('btn-sound'),
+    card: $('card'), qTitle: $('q-title'), qBody: $('q-body'), qSub: $('q-sub'), qActions: $('q-actions'),
+    start: $('start'), record: $('record'),
+    overlay: $('overlay'), ovTitle: $('ov-title'), ovText: $('ov-text'),
+    ovPrimary: $('ov-primary'), ovSecondary: $('ov-secondary'), ovMenu: $('ov-menu'),
+    sr: $('sr-status')
+  };
+
+  function isDark() { return document.documentElement.getAttribute('data-theme') === 'dark'; }
+  function announce(msg) { if (ui.sr) ui.sr.textContent = msg; }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function shuffle(arr) {
+    for (var i = arr.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = arr[i]; arr[i] = arr[j]; arr[j] = t; }
+    return arr;
+  }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+
+  // ── SUONI (WebAudio da codice) ────────────────────────────────
+  var Snd = {
+    ac: null, muted: !!store.get('muted', false),
+    init: function () {
+      if (!this.ac) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) { try { this.ac = new AC(); } catch (e) { this.ac = null; } }
+      }
+      if (this.ac && this.ac.state === 'suspended') this.ac.resume();
+    },
+    setMuted: function (m) { this.muted = m; store.set('muted', m); },
+    ok: function () { return this.ac && this.ac.state === 'running' && !this.muted; },
+    tone: function (f0, f1, dur, type, vol, delay) {
+      if (!this.ok()) return;
+      var t = this.ac.currentTime + (delay || 0);
+      var o = this.ac.createOscillator(), g = this.ac.createGain();
+      o.type = type || 'sine';
+      o.frequency.setValueAtTime(f0, t);
+      o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+      g.gain.setValueAtTime(vol || 0.1, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(this.ac.destination);
+      o.start(t); o.stop(t + dur + 0.02);
+    },
+    tick: function () { this.tone(1200, 1100, 0.02, 'square', 0.025); },
+    click: function () { this.tone(660, 660, 0.05, 'square', 0.06); },
+    right: function () { this.tone(660, 660, 0.08, 'triangle', 0.1); this.tone(990, 990, 0.12, 'triangle', 0.08, 0.09); },
+    wrong: function () { this.tone(180, 150, 0.25, 'sawtooth', 0.05); },
+    win: function () { var s = this; [523, 659, 784, 1047].forEach(function (f, i) { s.tone(f, f, 0.32, 'triangle', 0.14, i * 0.09); }); },
+    lose: function () { var s = this; [392, 330, 262].forEach(function (f, i) { s.tone(f, f, 0.36, 'sawtooth', 0.07, i * 0.12); }); }
+  };
+  function syncSoundBtn() {
+    ui.btnSound.setAttribute('aria-pressed', Snd.muted ? 'false' : 'true');
+    ui.btnSound.setAttribute('aria-label', Snd.muted ? 'Sound off' : 'Sound on');
+  }
+
+  // ── TEMPO: cifre, parole, spiegazioni ─────────────────────────
+  function fmt(h, m) { return h + ':' + (m < 10 ? '0' : '') + m; }
   function words(h, m) {
-    const H = WORDS[h % 12 || 12], N = WORDS[(h % 12) + 1] || 'one';
-    if (m === 0) return `${H} o'clock`;
-    if (m === 15) return `quarter past ${H}`;
-    if (m === 30) return `half past ${H}`;
-    if (m === 45) return `quarter to ${N}`;
-    const nums = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty', 'twenty-one', 'twenty-two', 'twenty-three', 'twenty-four', 'twenty-five', 'twenty-six', 'twenty-seven', 'twenty-eight', 'twenty-nine'];
-    if (m < 30) return `${nums[m]}${m % 5 ? ' minutes' : ''} past ${H}`;
-    return `${nums[60 - m]}${(60 - m) % 5 ? ' minutes' : ''} to ${N}`;
+    var H = WORDS[h % 12 || 12], N = WORDS[(h % 12) + 1] || 'one';
+    if (m === 0) return H + " o'clock";
+    if (m === 15) return 'quarter past ' + H;
+    if (m === 30) return 'half past ' + H;
+    if (m === 45) return 'quarter to ' + N;
+    if (m < 30) return NUMS[m] + (m % 5 ? (m === 1 ? ' minute' : ' minutes') : '') + ' past ' + H;
+    var r = 60 - m;
+    return NUMS[r] + (r % 5 ? (r === 1 ? ' minute' : ' minutes') : '') + ' to ' + N;
   }
-  function randTime() { const st = LEVELS[level].step; return { h: 1 + Math.floor(Math.random() * 12), m: Math.floor(Math.random() * (60 / st)) * st }; }
-  function newQ() {
-    const t = randTime(); G.q = t; G.answered = false; G.picked = -1; G.feedT = 0;
+  function minuteHandText(m) {
+    if (m === 0) return 'the long hand points at 12, so it is exactly on the hour';
+    var num = m / 5;
+    if (m % 5 === 0) return 'the long hand points at ' + num + ', and ' + num + ' × 5 = ' + m + ' minutes';
+    return 'the long hand is on the ' + m + '-minute mark';
+  }
+  function hourHandText(h, m) {
+    var N = (h % 12) + 1;
+    if (m === 0) return 'the short hand points straight at ' + h;
+    if (m <= 20) return 'the short hand is just past ' + h;
+    if (m < 40) return 'the short hand is halfway between ' + h + ' and ' + N;
+    return 'the short hand is closer to ' + N + ' than to ' + h;
+  }
+  function explain(h, m) {
+    return "It's " + fmt(h, m) + ' — ' + words(h, m) + ': ' + minuteHandText(m) + ', and ' + hourHandText(h, m) + '.';
+  }
+  function hintText() {
+    var h = G.q.h, m = G.q.m;
     if (mode === 0) {
-      const opts = [t], st = Math.max(5, LEVELS[level].step);
-      const near = [{ h: t.h, m: (t.m + st) % 60 }, { h: (t.h % 12) + 1, m: t.m }, { h: t.h, m: (t.m + 30) % 60 }, { h: ((t.h + 10) % 12) + 1, m: t.m }, { h: (t.m / 5) || 12, m: (t.h % 12) * 5 }, randTime()];
-      for (const o of PP.shuffle(near)) if (opts.length < 4 && !opts.some(x => x.h === o.h && x.m === o.m) && o.h >= 1 && o.h <= 12) opts.push(o);
-      while (opts.length < 4) { const o = randTime(); if (!opts.some(x => x.h === o.h && x.m === o.m)) opts.push(o); }
-      G.opts = PP.shuffle(opts); G.asWords = level <= 2 ? Math.random() < 0.5 : Math.random() < 0.3;
-    } else { G.hand = { h: (t.h + 5) % 12 || 12, m: (t.m + 25) % 60 }; G.setH = G.hand.h * 30 + G.hand.m * 0.5; G.setM = G.hand.m * 6; }
+      if (m === 0) return 'Hint: the long hand points straight up at 12. Now look at where the short hand points.';
+      return 'Hint: ' + minuteHandText(m) + '. Then check the short hand: ' + hourHandText(h, m).replace('the short hand ', 'it ') + '.';
+    }
+    if (m === 0) return 'Hint: put the long red hand straight up on 12, and the short hand straight at ' + h + '.';
+    var num = m % 5 === 0 ? 'the ' + (m / 5) : 'the ' + m + '-minute mark';
+    return 'Hint: the long red hand goes to ' + num + ' (' + m + ' minutes), and ' + hourHandText(h, m) + '.';
   }
-  function newGame() { G = { qi: 0, right: 0, streak: 0, stars: [], over: false }; newQ(); }
-  function prep() { newGame(); }
-  function start() { prep(); store.set('played', store.get('played', 0) + 1); }
 
-  function judge(ok) {
-    G.answered = true; G.ok = ok; G.feedT = 0;
-    if (ok) { G.right++; G.streak++; sfx.tone(660, 0.08, 'triangle', 0.1); sfx.tone(990, 0.12, 'triangle', 0.08); PP.burst(geo.cx, geo.cy, ['#f2a83a', '#fff3c0'], 14, 180, 3, 0.6, 200); }
-    else { G.streak = 0; sfx.tone(180, 0.25, 'sawtooth', 0.06); }
+  // ── STATO ─────────────────────────────────────────────────────
+  var mode = clamp(+store.get('mode', 0) || 0, 0, 1);
+  var level = clamp(+store.get('level', 2) || 0, 0, 4);
+  var screen = 'start'; // start | play | pause | over
+  var G = null, geo = { cx: 0, cy: 0, R: 100, land: true };
+  var tickT = 0, fx = [], dragH = null;
+
+  function randTime() {
+    var st = LEVELS[level].step;
+    return { h: 1 + Math.floor(Math.random() * 12), m: Math.floor(Math.random() * (60 / st)) * st };
   }
-  function next() { G.qi++; if (G.qi >= QN) return finish(); newQ(); }
+  function newQ() {
+    var t = randTime();
+    G.q = t; G.answered = false; G.ok = false; G.picked = -1; G.feedT = 0; G.hinted = false;
+    if (mode === 0) {
+      var opts = [t], st = Math.max(5, LEVELS[level].step);
+      var near = [
+        { h: t.h, m: (t.m + st) % 60 }, { h: (t.h % 12) + 1, m: t.m },
+        { h: t.h, m: (t.m + 30) % 60 }, { h: ((t.h + 10) % 12) + 1, m: t.m },
+        { h: (t.m / 5) || 12, m: (t.h % 12) * 5 }, randTime()
+      ];
+      shuffle(near).forEach(function (o) {
+        if (opts.length < 4 && o.h >= 1 && o.h <= 12 && !opts.some(function (x) { return x.h === o.h && x.m === o.m; })) opts.push(o);
+      });
+      while (opts.length < 4) {
+        var o = randTime();
+        if (!opts.some(function (x) { return x.h === o.h && x.m === o.m; })) opts.push(o);
+      }
+      G.opts = shuffle(opts);
+      G.asWords = level <= 2 ? Math.random() < 0.5 : Math.random() < 0.3;
+    } else {
+      G.hand = { h: (t.h + 5) % 12 || 12, m: (t.m + 25) % 60 };
+      G.setH = G.hand.h * 30 + G.hand.m * 0.5;
+      G.setM = G.hand.m * 6;
+    }
+    renderHud(); renderCard();
+    announce(mode === 0 ? 'Question ' + (G.qi + 1) + '. What time is it?' :
+      'Question ' + (G.qi + 1) + '. Set the clock to ' + fmt(t.h, t.m) + ', ' + words(t.h, t.m) + '.');
+  }
+  function startRound(m) {
+    mode = m;
+    store.set('mode', mode); store.set('level', level);
+    store.set('played', (+store.get('played', 0) || 0) + 1);
+    G = { qi: 0, right: 0, streak: 0, bestStreak: 0, over: false };
+    screen = 'play';
+    ui.start.classList.add('hidden');
+    ui.overlay.classList.add('hidden');
+    ui.hud.classList.remove('hidden');
+    ui.corner.classList.remove('hidden');
+    ui.card.classList.remove('hidden');
+    newQ(); draw();
+  }
+  function toMenu() {
+    screen = 'start'; G = null;
+    ui.overlay.classList.add('hidden');
+    ui.hud.classList.add('hidden');
+    ui.corner.classList.add('hidden');
+    ui.card.classList.add('hidden');
+    ui.start.classList.remove('hidden');
+    syncSegs(); updateRecord(); draw();
+  }
+  function judge(ok) {
+    if (!G || G.answered) return;
+    G.answered = true; G.ok = ok; G.feedT = 0;
+    if (ok) {
+      G.right++; G.streak++; G.bestStreak = Math.max(G.bestStreak, G.streak);
+      Snd.right(); burst(geo.cx, geo.cy);
+    } else { G.streak = 0; Snd.wrong(); }
+    renderHud(); renderCard();
+    announce((ok ? 'Right! ' : 'Not quite. ') + explain(G.q.h, G.q.m));
+  }
+  function next() {
+    G.qi++;
+    if (G.qi >= QN) return finish();
+    newQ();
+  }
   function finish() {
-    G.over = true;
-    const k = `best${mode}${level}`, best = store.get(k, 0), rec = G.right > best; if (rec) store.set(k, G.right);
-    store.set('done', store.get('done', 0) + G.right);
-    G.right >= 8 ? sfx.win() : sfx.lose(); PP.game.overDelay = 200;
-    const stars = G.right >= 10 ? 3 : G.right >= 8 ? 2 : G.right >= 5 ? 1 : 0;
-    PP.result({ title: stars === 3 ? 'Perfect time!' : stars >= 2 ? 'Well done!' : 'Keep practising', score: `${G.right}/${QN}`, label: LEVELS[level].label, record: rec && best > 0, stats: [{ label: 'Stars', value: '★'.repeat(stars) + '☆'.repeat(3 - stars) }, { label: 'Game', value: mode ? 'Set the clock' : 'Read the clock' }] });
+    G.over = true; screen = 'over';
+    var k = 'best' + mode + level, best = +store.get(k, 0) || 0, rec = G.right > best;
+    if (rec) store.set(k, G.right);
+    store.set('done', (+store.get('done', 0) || 0) + G.right);
+    var stars = G.right >= 10 ? 3 : G.right >= 8 ? 2 : G.right >= 5 ? 1 : 0;
+    if (G.right >= 8) Snd.win(); else Snd.lose();
+    ui.ovTitle.textContent = (mode ? 'Set the clock' : 'Read the clock') + ' · ' + LEVELS[level].label;
+    ui.ovText.innerHTML =
+      '<strong>' + (stars === 3 ? 'Perfect time!' : stars >= 2 ? 'Well done!' : stars === 1 ? 'Good start!' : 'Keep practising') + '</strong><br>' +
+      'You got <strong>' + G.right + '/' + QN + '</strong> right &nbsp;' +
+      '<span aria-label="' + stars + ' of 3 stars">' + '★'.repeat(stars) + '☆'.repeat(3 - stars) + '</span><br>' +
+      (rec && best > 0 ? 'New best for this level! ' : 'Best here: ' + Math.max(best, G.right) + '/' + QN + '. ') +
+      'Best streak: ' + G.bestStreak + '.';
+    ui.ovPrimary.textContent = 'Play again';
+    ui.ovSecondary.textContent = 'Main menu';
+    ui.ovMenu.classList.add('hidden');
+    ui.overlay.classList.remove('hidden');
+    announce('Round over. ' + G.right + ' of ' + QN + ' right, ' + stars + ' stars.');
+    draw();
   }
   function update(dt) {
-    if (!G || frozen || G.over) return;
-    if (G.answered) { G.feedT += dt; if (G.feedT > (G.ok ? 1.1 : 2.2)) next(); }
-    if (mode === 1 && G.answered && !G.ok) { const tH = G.q.h * 30 + G.q.m * 0.5, tM = G.q.m * 6; G.setH = lerpAng(G.setH, tH, dt * 3); G.setM = lerpAng(G.setM, tM, dt * 3); }
+    if (screen !== 'play' || !G || G.over) return;
+    tickT += dt;
+    if (G.answered) {
+      G.feedT += dt;
+      if (mode === 1 && !G.ok) {
+        var tH = G.q.h * 30 + G.q.m * 0.5, tM = G.q.m * 6, k = Math.min(1, dt * 3);
+        G.setH = lerpAng(G.setH, tH, k); G.setM = lerpAng(G.setM, tM, k);
+      }
+      if (G.feedT > (G.ok ? 1.9 : 3.4)) next();
+    }
   }
-  function lerpAng(a, b, k) { let d = ((b - a) % 360 + 540) % 360 - 180; return a + d * Math.min(1, k); }
+  function lerpAng(a, b, k) { var d = ((b - a) % 360 + 540) % 360 - 180; return a + d * k; }
+  function burst(x, y) {
+    if (REDUCED) return;
+    var cols = ['#f2a83a', '#fff3c0', '#4ab060', '#c8302a'];
+    for (var i = 0; i < 16; i++) {
+      var a = Math.random() * Math.PI * 2, sp = 90 + Math.random() * 160;
+      fx.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 60, t: 0, life: 0.6 + Math.random() * 0.3, col: cols[i % 4], r: 2.5 + Math.random() * 2.5 });
+    }
+  }
 
-  // ── DISEGNO ─────────────────────────────────────
-  function layout() {
-    const W = PP.W, H = PP.H, land = W > H * 1.1;
-    const R = land ? Math.min(H * 0.38, W * 0.24) : Math.min(W * 0.4, H * 0.27);
-    geo = { W, H, land, R, cx: land ? W * 0.32 : W / 2, cy: land ? H * 0.53 : 70 + R * 1.15 };
-    geo.panel = land ? { x: W * 0.6, y: H * 0.22, w: W * 0.36, h: H * 0.68 } : { x: 16, y: geo.cy + R * 1.25, w: W - 32, h: H - (geo.cy + R * 1.25) - 12 };
+  // ── CARTA DOM ─────────────────────────────────────────────────
+  function renderHud() {
+    if (!G) return;
+    ui.hudQ.textContent = 'Question ' + Math.min(G.qi + 1, QN) + '/' + QN;
+    var dots = '';
+    for (var i = 0; i < QN; i++) dots += '<i class="' + (i < G.qi ? 'done' : i === G.qi ? 'now' : '') + '"></i>';
+    ui.hudDots.innerHTML = dots;
+    ui.hudRight.textContent = G.right + ' right';
+    if (G.streak >= 2) { ui.hudStreak.textContent = '★ streak ' + G.streak; ui.hudStreak.classList.remove('hidden'); }
+    else ui.hudStreak.classList.add('hidden');
   }
-  function wall(ctx, W, H) {
-    A.drawSprite(ctx, 'ttwall', 0, 0, W, H, (c, w, h) => {
-      c.fillStyle = '#c8d8d0'; c.fillRect(0, 0, w, h);
-      // carta da parati a righe con piccoli fiori
-      for (let x = 0; x < w; x += 46) { c.fillStyle = 'rgba(255,255,255,.35)'; c.fillRect(x, 0, 23, h); }
-      const r = A.rng(5); for (let y = 20; y < h; y += 46) for (let x = 11; x < w; x += 46) { c.fillStyle = 'rgba(120,150,140,.35)'; for (let k = 0; k < 5; k++) { const a = k * 1.26; c.beginPath(); c.arc(x + Math.cos(a) * 3, y + Math.sin(a) * 3 + (Math.floor(x / 46) % 2) * 23, 2.2, 0, 7); c.fill(); } }
-      c.fillStyle = A.pat(c, 'paper', { color: '#c8d8d0', scale: 0.8 }); c.globalAlpha = 0.35; c.fillRect(0, 0, w, h); c.globalAlpha = 1;
-      const g = c.createRadialGradient(w * 0.4, h * 0.4, 0, w / 2, h / 2, Math.max(w, h) * 0.75); g.addColorStop(0, 'rgba(255,240,210,.25)'); g.addColorStop(1, 'rgba(30,40,40,.45)'); c.fillStyle = g; c.fillRect(0, 0, w, h);
-    });
+  function subText() {
+    if (G.answered) return (G.ok ? '✓ Right! ' : '✕ Not quite. ') + explain(G.q.h, G.q.m);
+    if (G.hinted) return hintText();
+    return mode === 0 ? 'Short hand = hour, long hand = minutes.' :
+      'Drag the red minute hand, then the short hour hand — or use the buttons.';
   }
-  function clockFace(c, R) {
-    // cassa in legno, quadrante color crema, indici e numeri
-    c.save();
-    c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = R * 0.12; c.shadowOffsetY = R * 0.05;
-    c.fillStyle = '#6a3a1a'; c.beginPath(); c.arc(0, 0, R * 1.12, 0, 7); c.fill(); c.shadowColor = 'transparent';
-    c.fillStyle = A.pat(c, 'wood', { color: '#8a4a22', scale: 0.6, rings: 0.5 }); c.beginPath(); c.arc(0, 0, R * 1.12, 0, 7); c.fill();
-    const rim = c.createLinearGradient(0, -R * 1.12, 0, R * 1.12); rim.addColorStop(0, 'rgba(255,220,170,.35)'); rim.addColorStop(0.5, 'rgba(0,0,0,0)'); rim.addColorStop(1, 'rgba(0,0,0,.35)'); c.fillStyle = rim; c.beginPath(); c.arc(0, 0, R * 1.12, 0, 7); c.fill();
-    c.fillStyle = '#c8a050'; c.beginPath(); c.arc(0, 0, R * 1.01, 0, 7); c.fill();
-    const face = c.createRadialGradient(-R * 0.2, -R * 0.3, R * 0.1, 0, 0, R); face.addColorStop(0, '#fffdf2'); face.addColorStop(1, '#efe4c8'); c.fillStyle = face; c.beginPath(); c.arc(0, 0, R * 0.97, 0, 7); c.fill();
-    for (let i = 0; i < 60; i++) { const a = i * Math.PI / 30, big = i % 5 === 0; c.strokeStyle = big ? '#2a2018' : 'rgba(42,32,24,.55)'; c.lineWidth = big ? R * 0.025 : R * 0.008; c.beginPath(); c.moveTo(Math.sin(a) * R * (big ? 0.82 : 0.88), -Math.cos(a) * R * (big ? 0.82 : 0.88)); c.lineTo(Math.sin(a) * R * 0.93, -Math.cos(a) * R * 0.93); c.stroke(); }
-    c.fillStyle = '#2a2018'; c.font = `700 ${R * 0.17}px Georgia, 'Times New Roman', serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
-    for (let h = 1; h <= 12; h++) { const a = h * Math.PI / 6; c.fillText(h, Math.sin(a) * R * 0.68, -Math.cos(a) * R * 0.68 + R * 0.01); }
-    if (level <= 3) { c.fillStyle = '#fff1cc'; c.font = `700 ${R * 0.065}px ${PP.FONT}`; for (let m = 0; m < 60; m += 5) { const a = m * Math.PI / 30; c.fillText(String(m).padStart(2, '0'), Math.sin(a) * R * 1.065, -Math.cos(a) * R * 1.065); } }
-    c.fillStyle = 'rgba(42,32,24,.45)'; c.font = `italic 600 ${R * 0.07}px Georgia, serif`; c.fillText('PewPlay', 0, R * 0.32);
-    c.restore();
-  }
-  function hand(ctx, ang, len, w, col, R) {
-    ctx.save(); ctx.rotate(ang * Math.PI / 180);
-    ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.beginPath(); ctx.moveTo(-w / 2 + 3, R * 0.12 + 4); ctx.lineTo(3, -len + 4); ctx.lineTo(w / 2 + 3, R * 0.12 + 4); ctx.fill();
-    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(-w / 2, R * 0.12); ctx.lineTo(-w * 0.35, -len * 0.7); ctx.lineTo(0, -len); ctx.lineTo(w * 0.35, -len * 0.7); ctx.lineTo(w / 2, R * 0.12); ctx.closePath(); ctx.fill();
-    ctx.restore();
-  }
-  function draw(ctx, W, H) {
-    if (!G) prep();
-    layout(); wall(ctx, W, H);
-    const { cx, cy, R } = geo;
-    ctx.save(); ctx.translate(cx, cy);
-    const S = Math.round(R * 2.4); ctx.drawImage(A.sprite(`ttface${level}`, S, S, (c) => { c.translate(S / 2, S / 2); clockFace(c, R); }), -S / 2, -S / 2, S, S);
-    let hA, mA;
-    if (mode === 0) { hA = G.q.h * 30 + G.q.m * 0.5; mA = G.q.m * 6; } else { hA = G.setH; mA = G.setM; }
-    hand(ctx, hA, R * 0.5, R * 0.09, '#1a1a2a', R); hand(ctx, mA, R * 0.8, R * 0.06, mode === 1 ? '#c8302a' : '#1a1a2a', R);
-    { const sa = (PP.time * 6) % 360; ctx.save(); ctx.rotate(sa * Math.PI / 180); ctx.strokeStyle = 'rgba(200,48,42,.8)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, R * 0.15); ctx.lineTo(0, -R * 0.86); ctx.stroke(); ctx.restore(); }
-    ctx.fillStyle = '#c8a050'; ctx.beginPath(); ctx.arc(0, 0, R * 0.05, 0, 7); ctx.fill();
-    // vetro
-    const gl = ctx.createLinearGradient(-R, -R, R * 0.4, R * 0.4); gl.addColorStop(0, 'rgba(255,255,255,.35)'); gl.addColorStop(0.35, 'rgba(255,255,255,.05)'); gl.addColorStop(0.36, 'rgba(255,255,255,0)'); ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(0, 0, R * 0.97, 0, 7); ctx.fill();
-    ctx.restore();
-    if (G.answered) { ctx.strokeStyle = G.ok ? 'rgba(60,180,90,.9)' : 'rgba(210,60,50,.9)'; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(cx, cy, R * 1.17, 0, 7); ctx.stroke(); }
-    // pannello risposte
-    const P = geo.panel; G.btns = [];
-    const done = G.answered;
+  function renderCard() {
+    if (!G) return;
+    ui.qSub.textContent = subText();
+    ui.qSub.className = G.answered ? (G.ok ? 'ok' : 'bad') : '';
+    var html = '';
     if (mode === 0) {
-      PP.text('What time is it?', P.x + P.w / 2, P.y + 10, 20, '#1e3a44', 'center', 900);
-      const bh = Math.min(60, (P.h - 40) / 4 - 10);
-      G.opts.forEach((o, i) => {
-        const y = P.y + 36 + i * (bh + 10), ok = o === G.q, sel = G.picked === i;
-        const col = done ? (ok ? '#4ab060' : sel ? '#d84a3a' : '#8aa0a8') : '#f2a83a';
-        const b = A.button(ctx, P.x, y, P.w, bh, G.asWords ? words(o.h, o.m) : fmt(o.h, o.m), { primary: true, color: col, size: G.asWords ? Math.min(18, bh * 0.32) : Math.min(26, bh * 0.45) });
-        G.btns.push({ ...b, i });
-      });
+      ui.qTitle.textContent = 'What time is it?';
+      ui.qBody.innerHTML = '';
+      html = G.opts.map(function (o, i) {
+        var cls = 'pp-btn opt', mark = '';
+        if (G.answered) {
+          if (o === G.q) { cls += ' right'; mark = '✓ '; }
+          else if (G.picked === i) { cls += ' wrong'; mark = '✕ '; }
+        }
+        return '<button class="' + cls + '" type="button" data-opt="' + i + '"' + (G.answered ? ' disabled' : '') + '>' +
+          '<span class="key" aria-hidden="true">' + (i + 1) + '</span>' + mark + esc(G.asWords ? words(o.h, o.m) : fmt(o.h, o.m)) + '</button>';
+      }).join('');
+      html += '<button class="pp-btn span2" type="button" id="btn-hint"' + (G.answered ? ' disabled' : '') + '>Hint</button>';
     } else {
-      PP.text('Set the clock to', P.x + P.w / 2, P.y + 10, 18, '#1e3a44', 'center', 800);
-      PP.text(fmt(G.q.h, G.q.m), P.x + P.w / 2, P.y + 50, 40, '#1e3a44', 'center', 900);
-      PP.text(words(G.q.h, G.q.m), P.x + P.w / 2, P.y + 86, 15, '#3a5a64', 'center', 700);
-      PP.text('Drag the red minute hand, then the short hour hand', P.x + P.w / 2, P.y + 112, 12, 'rgba(30,58,68,.7)', 'center', 700);
-      const b = A.button(ctx, P.x + P.w / 2 - 80, P.y + 130, 160, 52, done ? (G.ok ? 'Correct!' : 'Not quite') : 'Check', { primary: true, color: done ? (G.ok ? '#4ab060' : '#d84a3a') : '#f2a83a', disabled: done });
-      G.btns.push({ ...b, i: 'check' });
+      ui.qTitle.textContent = 'Set the clock to';
+      ui.qBody.innerHTML = '<span class="target-time">' + fmt(G.q.h, G.q.m) + '</span>' +
+        '<span class="target-words">' + esc(words(G.q.h, G.q.m)) + '</span>';
+      var step = LEVELS[level].step === 1 ? 1 : 5;
+      var dis = G.answered ? ' disabled' : '';
+      html =
+        '<button class="pp-btn" type="button" data-adj="h-1"' + dis + '>Hour −</button>' +
+        '<button class="pp-btn" type="button" data-adj="h1"' + dis + '>Hour +</button>' +
+        '<button class="pp-btn" type="button" data-adj="m-' + step + '"' + dis + '>Minute −' + step + '</button>' +
+        '<button class="pp-btn" type="button" data-adj="m' + step + '"' + dis + '>Minute +' + step + '</button>' +
+        '<button class="pp-btn" type="button" id="btn-hint"' + dis + '>Hint</button>' +
+        '<button class="pp-btn primary" type="button" id="btn-check"' + dis + '>' +
+          (G.answered ? (G.ok ? '✓ Correct!' : '✕ Not quite') : 'Check') + '</button>';
     }
-    // progresso
-    for (let i = 0; i < QN; i++) { ctx.fillStyle = i < G.qi ? '#f2a83a' : i === G.qi ? '#1e3a44' : 'rgba(30,58,68,.25)'; ctx.beginPath(); ctx.arc(20 + i * 18, 26, 6, 0, 7); ctx.fill(); }
-    PP.text(`${G.right} right`, 20, 48, 12, '#1e3a44', 'left', 800);
-    if (done && !G.ok && mode === 0) PP.text(`It's ${fmt(G.q.h, G.q.m)} — ${words(G.q.h, G.q.m)}`, geo.land ? cx : W / 2, geo.land ? H - 20 : cy + R * 1.18, 15, '#7a1e14', 'center', 850);
-    PP.drawFx();
+    ui.qActions.innerHTML = html;
+    Array.prototype.forEach.call(ui.qActions.querySelectorAll('[data-opt]'), function (b) {
+      b.addEventListener('click', function () { Snd.init(); b.blur(); answerRead(+b.getAttribute('data-opt')); });
+    });
+    Array.prototype.forEach.call(ui.qActions.querySelectorAll('[data-adj]'), function (b) {
+      b.addEventListener('click', function () { Snd.init(); adjust(b.getAttribute('data-adj')); });
+    });
+    var hint = $('btn-hint');
+    if (hint) hint.addEventListener('click', function () { Snd.init(); hint.blur(); showHint(); });
+    var check = $('btn-check');
+    if (check) check.addEventListener('click', function () { Snd.init(); check.blur(); checkSet(); });
+  }
+  function answerRead(i) {
+    if (!G || G.answered || screen !== 'play') return;
+    G.picked = i;
+    judge(G.opts[i] === G.q);
+  }
+  function showHint() {
+    if (!G || G.answered || screen !== 'play') return;
+    G.hinted = true; Snd.click(); renderCard(); announce(hintText());
+  }
+  function shownTime() {
+    var m = ((Math.round(G.setM / 6) % 60) + 60) % 60;
+    var h = ((Math.round((G.setH - m * 0.5) / 30) % 12) + 12) % 12 || 12;
+    return { h: h, m: m };
+  }
+  function adjust(code) {
+    if (!G || G.answered || screen !== 'play' || mode !== 1) return;
+    var kind = code.charAt(0), d = parseInt(code.slice(1), 10);
+    if (kind === 'h') G.setH = (G.setH + d * 30 + 360) % 360;
+    else { G.setM = (G.setM + d * 6 + 360) % 360; G.setH = (G.setH + d * 0.5 + 360) % 360; }
+    Snd.tick(); draw();
+    var s = shownTime();
+    announce('Clock shows ' + fmt(s.h, s.m) + '.');
+  }
+  function checkSet() {
+    if (!G || G.answered || screen !== 'play' || mode !== 1) return;
+    var m = ((Math.round(G.setM / 6) % 60) + 60) % 60;
+    var hOk = Math.abs(((G.setH - (G.q.h * 30 + G.q.m * 0.5)) % 360 + 540) % 360 - 180) < 12;
+    judge(m === G.q.m && hOk);
   }
 
-  // ── INPUT ───────────────────────────────────────
-  let dragH = null;
-  function pointerDown(p) {
-    if (!G || G.over || frozen) return;
-    for (const b of G.btns || []) if (A.hit(p, b)) {
-      if (G.answered) return;
-      if (b.i === 'check') { const h = Math.round(G.setH / 30 - G.q.m / 60) % 12 || 12, m = Math.round(G.setM / 6) % 60; const hOk = Math.abs(((G.setH - (G.q.h * 30 + G.q.m * 0.5)) % 360 + 540) % 360 - 180) < 12; judge(m === G.q.m && hOk); void h; return; }
-      G.picked = b.i; return judge(G.opts[b.i] === G.q);
+  // ── DISEGNO ───────────────────────────────────────────────────
+  var W = 0, H = 0, DPR = 1;
+  function resize() {
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+    layout(); draw();
+  }
+  function layout() {
+    var land = W > H * 1.1;
+    if (land) {
+      var cardW = Math.min(350, W * 0.34), avail = W - cardW - 32;
+      geo = { land: true, R: Math.min(avail * 0.42, H * 0.385), cx: avail / 2, cy: H * 0.54 };
+    } else {
+      var R = Math.min(W * 0.42, Math.max(84, (H - 330) / 2.28));
+      geo = { land: false, R: R, cx: W / 2, cy: Math.max(62 + R * 1.14, (56 + H - 292) / 2) };
     }
-    if (mode === 1 && !G.answered) {
-      const dx = p.x - geo.cx, dy = p.y - geo.cy, d = Math.hypot(dx, dy); if (d > geo.R * 1.1) return;
-      const ang = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
-      // la lancetta più vicina all'angolo toccato (a parità, quella dei minuti se si tocca lontano dal centro)
-      const dm = Math.abs(((ang - G.setM) % 360 + 540) % 360 - 180), dh = Math.abs(((ang - G.setH) % 360 + 540) % 360 - 180);
-      dragH = d < geo.R * 0.55 && dh < 40 ? 'h' : dm <= dh || d > geo.R * 0.55 ? 'm' : 'h';
-      pointerMove(p);
+  }
+  function wall() {
+    var dark = isDark();
+    ctx.fillStyle = dark ? '#22333f' : '#c8d8d0';
+    ctx.fillRect(0, 0, W, H);
+    for (var x = 0; x < W; x += 46) {
+      ctx.fillStyle = dark ? 'rgba(255,255,255,.045)' : 'rgba(255,255,255,.35)';
+      ctx.fillRect(x, 0, 23, H);
     }
+    ctx.fillStyle = dark ? 'rgba(160,190,180,.16)' : 'rgba(120,150,140,.35)';
+    for (var y = 20; y < H; y += 46) for (var xx = 11; xx < W; xx += 46) {
+      var oy = (Math.floor(xx / 46) % 2) * 23;
+      for (var k = 0; k < 5; k++) {
+        var a = k * 1.2566;
+        ctx.beginPath(); ctx.arc(xx + Math.cos(a) * 3, y + Math.sin(a) * 3 + oy, 2.2, 0, 7); ctx.fill();
+      }
+    }
+    var g = ctx.createRadialGradient(W * 0.4, H * 0.4, 0, W / 2, H / 2, Math.max(W, H) * 0.78);
+    g.addColorStop(0, dark ? 'rgba(255,220,170,.07)' : 'rgba(255,240,210,.25)');
+    g.addColorStop(1, dark ? 'rgba(0,0,0,.42)' : 'rgba(30,40,40,.32)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   }
-  function pointerMove(p) {
-    if (!dragH || !G || G.answered) return;
-    const ang = (Math.atan2(p.x - geo.cx, -(p.y - geo.cy)) * 180 / Math.PI + 360) % 360, st = Math.max(1, LEVELS[level].step === 1 ? 1 : 5) * 6;
-    if (dragH === 'm') { const prev = G.setM, nm = Math.round(ang / st) * st % 360; let d = ((nm - prev) % 360 + 540) % 360 - 180; G.setM = nm; G.setH = (G.setH + d / 12 + 360) % 360; if (Math.round(nm) !== Math.round(prev)) sfx.tone(1200, 0.015, 'square', 0.02); }
-    else { G.setH = ang; }
+  function clockFace(R) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = R * 0.12; ctx.shadowOffsetY = R * 0.05;
+    ctx.fillStyle = '#6a3a1a'; ctx.beginPath(); ctx.arc(0, 0, R * 1.12, 0, 7); ctx.fill();
+    ctx.shadowColor = 'transparent';
+    // venature del legno: anelli concentrici sfalsati, da codice
+    ctx.strokeStyle = 'rgba(60,30,10,.35)';
+    [1.085, 1.05, 1.02].forEach(function (f, i) {
+      ctx.lineWidth = R * 0.012;
+      ctx.beginPath(); ctx.arc(R * 0.02 * (i - 1), R * 0.015 * i, R * f, 0, 7); ctx.stroke();
+    });
+    var rim = ctx.createLinearGradient(0, -R * 1.12, 0, R * 1.12);
+    rim.addColorStop(0, 'rgba(255,220,170,.35)'); rim.addColorStop(0.5, 'rgba(0,0,0,0)'); rim.addColorStop(1, 'rgba(0,0,0,.35)');
+    ctx.fillStyle = rim; ctx.beginPath(); ctx.arc(0, 0, R * 1.12, 0, 7); ctx.fill();
+    ctx.fillStyle = '#c8a050'; ctx.beginPath(); ctx.arc(0, 0, R * 1.01, 0, 7); ctx.fill();
+    var face = ctx.createRadialGradient(-R * 0.2, -R * 0.3, R * 0.1, 0, 0, R);
+    face.addColorStop(0, '#fffdf2'); face.addColorStop(1, '#efe4c8');
+    ctx.fillStyle = face; ctx.beginPath(); ctx.arc(0, 0, R * 0.97, 0, 7); ctx.fill();
+    for (var i = 0; i < 60; i++) {
+      var a = i * Math.PI / 30, big = i % 5 === 0;
+      ctx.strokeStyle = big ? '#2a2018' : 'rgba(42,32,24,.55)';
+      ctx.lineWidth = big ? R * 0.025 : R * 0.008;
+      ctx.beginPath();
+      ctx.moveTo(Math.sin(a) * R * (big ? 0.82 : 0.88), -Math.cos(a) * R * (big ? 0.82 : 0.88));
+      ctx.lineTo(Math.sin(a) * R * 0.93, -Math.cos(a) * R * 0.93);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#2a2018';
+    ctx.font = '700 ' + (R * 0.17) + "px Georgia, 'Times New Roman', serif";
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (var h = 1; h <= 12; h++) {
+      var ah = h * Math.PI / 6;
+      ctx.fillText(String(h), Math.sin(ah) * R * 0.68, -Math.cos(ah) * R * 0.68 + R * 0.01);
+    }
+    if (level <= 3) {
+      ctx.fillStyle = '#fff1cc';
+      ctx.font = '700 ' + (R * 0.062) + 'px system-ui, sans-serif';
+      for (var m = 0; m < 60; m += 5) {
+        var am = m * Math.PI / 30;
+        ctx.fillText((m < 10 ? '0' : '') + m, Math.sin(am) * R * 1.065, -Math.cos(am) * R * 1.065);
+      }
+    }
+    ctx.fillStyle = 'rgba(42,32,24,.45)';
+    ctx.font = 'italic 600 ' + (R * 0.07) + 'px Georgia, serif';
+    ctx.fillText('PewPlay', 0, R * 0.32);
+    ctx.restore();
   }
-  function pointerUp() { if (dragH === 'h') { const m = G.setM / 6; G.setH = (Math.round((G.setH - m * 0.5) / 30) * 30 + m * 0.5 + 360) % 360; } dragH = null; }
-  function keyDown(code) { if (!G || G.answered) return; const k = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[code]; if (k !== undefined && mode === 0) { G.picked = k; judge(G.opts[k] === G.q); } if (code === 'Enter' && mode === 1) pointerDown({ x: G.btns[0].x + 2, y: G.btns[0].y + 2 }); }
+  function hand(ang, len, w, col, R) {
+    ctx.save(); ctx.rotate(ang * Math.PI / 180);
+    ctx.fillStyle = 'rgba(0,0,0,.2)';
+    ctx.beginPath(); ctx.moveTo(-w / 2 + 3, R * 0.12 + 4); ctx.lineTo(3, -len + 4); ctx.lineTo(w / 2 + 3, R * 0.12 + 4); ctx.fill();
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(-w / 2, R * 0.12); ctx.lineTo(-w * 0.35, -len * 0.7); ctx.lineTo(0, -len);
+    ctx.lineTo(w * 0.35, -len * 0.7); ctx.lineTo(w / 2, R * 0.12); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  function draw() {
+    if (!W) return;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    wall();
+    var cx = geo.cx, cy = geo.cy, R = geo.R;
+    var hA, mA;
+    if (!G) { hA = 3 * 30 + 7.5; mA = 90; }
+    else if (mode === 0) { hA = G.q.h * 30 + G.q.m * 0.5; mA = G.q.m * 6; }
+    else { hA = G.setH; mA = G.setM; }
+    ctx.save(); ctx.translate(cx, cy);
+    clockFace(R);
+    hand(hA, R * 0.5, R * 0.09, '#1a1a2a', R);
+    hand(mA, R * 0.8, R * 0.06, mode === 1 && G ? '#c8302a' : '#1a1a2a', R);
+    if (!REDUCED) {
+      var sa = (tickT * 6) % 360;
+      ctx.save(); ctx.rotate(sa * Math.PI / 180);
+      ctx.strokeStyle = 'rgba(200,48,42,.8)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(0, R * 0.15); ctx.lineTo(0, -R * 0.86); ctx.stroke();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#c8a050'; ctx.beginPath(); ctx.arc(0, 0, R * 0.05, 0, 7); ctx.fill();
+    var gl = ctx.createLinearGradient(-R, -R, R * 0.4, R * 0.4);
+    gl.addColorStop(0, 'rgba(255,255,255,.32)'); gl.addColorStop(0.35, 'rgba(255,255,255,.05)'); gl.addColorStop(0.36, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(0, 0, R * 0.97, 0, 7); ctx.fill();
+    ctx.restore();
+    if (G && G.answered) {
+      ctx.strokeStyle = G.ok ? 'rgba(60,180,90,.95)' : 'rgba(210,60,50,.95)';
+      ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.arc(cx, cy, R * 1.17, 0, 7); ctx.stroke();
+      // badge forma, non solo colore
+      var bx = cx + R * 0.82, by = cy - R * 0.82;
+      ctx.fillStyle = G.ok ? '#2e7d32' : '#c62828';
+      ctx.beginPath(); ctx.arc(bx, by, R * 0.14, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = R * 0.035; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath();
+      if (G.ok) { ctx.moveTo(bx - R * 0.07, by); ctx.lineTo(bx - R * 0.02, by + R * 0.055); ctx.lineTo(bx + R * 0.075, by - R * 0.06); }
+      else {
+        ctx.moveTo(bx - R * 0.055, by - R * 0.055); ctx.lineTo(bx + R * 0.055, by + R * 0.055);
+        ctx.moveTo(bx + R * 0.055, by - R * 0.055); ctx.lineTo(bx - R * 0.055, by + R * 0.055);
+      }
+      ctx.stroke();
+    }
+    fx.forEach(function (f) {
+      ctx.globalAlpha = Math.max(0, 1 - f.t / f.life);
+      ctx.fillStyle = f.col;
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 7); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+  }
+  var lastT = 0;
+  function frame(t) {
+    requestAnimationFrame(frame);
+    var dt = Math.min(0.05, lastT ? (t - lastT) / 1000 : 0.016);
+    lastT = t;
+    if (screen === 'play') update(dt);
+    fx = fx.filter(function (f) { return f.t < f.life; });
+    fx.forEach(function (f) { f.t += dt; f.x += f.vx * dt; f.y += f.vy * dt; f.vy += 300 * dt; });
+    if (screen === 'play' || fx.length) draw();
+  }
 
-  function demo(n) {
-    mode = n === 2 ? 1 : 0; level = [2, 2, 3, 4][n]; start(); frozen = true;
-    G.qi = [0, 3, 5, 7][n]; G.right = [0, 3, 4, 6][n];
-    if (n === 3) { G.picked = G.opts.indexOf(G.q); judge(true); }
-    if (n === 2) { G.q = { h: 4, m: 35 }; G.setH = 4 * 30 + 17.5 - 30; G.setM = 35 * 6; }
+  // ── PAUSA ─────────────────────────────────────────────────────
+  function pause() {
+    if (screen !== 'play') return;
+    screen = 'pause'; dragH = null;
+    ui.ovTitle.textContent = 'Paused · ' + (mode ? 'Set the clock' : 'Read the clock') + ' · ' + LEVELS[level].label;
+    ui.ovText.innerHTML = 'Question <strong>' + (G.qi + 1) + ' of ' + QN + '</strong> · ' + G.right + ' right so far.';
+    ui.ovPrimary.textContent = 'Resume';
+    ui.ovSecondary.textContent = 'Restart round';
+    ui.ovMenu.classList.remove('hidden');
+    ui.overlay.classList.remove('hidden');
+    draw();
   }
-  function icon(c, S) {
-    c.fillStyle = '#c8d8d0'; c.fillRect(0, 0, S, S); c.translate(S / 2, S / 2);
-    const lv = level; level = 4; clockFace(c, S * 0.4); level = lv;
-    hand(c, 3 * 30 + 7.5, S * 0.2, S * 0.04, '#1a1a2a', S * 0.4); hand(c, 90, S * 0.32, S * 0.03, '#c8302a', S * 0.4);
+  function resume() {
+    if (screen !== 'pause') return;
+    screen = 'play';
+    ui.overlay.classList.add('hidden');
+    draw();
   }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) pause(); });
+  window.addEventListener('blur', pause);
 
-  PP.run({
-    id: GAME_ID,
-    title: 'Tell the Time',
-    intro: 'Learn to read a real analogue clock, from o’clock to any minute.\nRead the time and choose the answer, or drag the hands to set the clock yourself.',
-    stats: () => [{ label: 'Best', value: `${store.get(`best${mode}${level}`, 0)}/10`, hi: true }, { label: 'Answered right', value: store.get('done', 0) }],
-    choices: () => [
-      { label: 'Game', style: 'cards', value: mode, onChange: i => { mode = i; PP.showMain(); }, options: [{ label: 'Read the clock', desc: 'Pick the time shown, in numbers or words' }, { label: 'Set the clock', desc: 'Drag the hands to show the time' }] },
-      { label: 'Level', options: LEVELS.map(l => l.label), value: level, onChange: i => { level = i; PP.showMain(); } },
-    ],
-    playLabel: 'Start',
-    pauseText: () => `Question ${G.qi + 1} of ${QN}`,
-    init() { mode = store.get('mode', 0); level = store.get('level', 2); },
-    start() { frozen = false; store.set('mode', mode); store.set('level', level); start(); },
-    update, draw, pointerDown, pointerMove, pointerUp, keyDown, demo, icon,
+  // ── INPUT ─────────────────────────────────────────────────────
+  function pointerPos(e) {
+    var r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  canvas.addEventListener('pointerdown', function (e) {
+    Snd.init();
+    if (screen !== 'play' || !G || G.answered || mode !== 1) return;
+    var p = pointerPos(e), dx = p.x - geo.cx, dy = p.y - geo.cy, d = Math.hypot(dx, dy);
+    if (d > geo.R * 1.12) return;
+    var ang = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
+    var dm = Math.abs(((ang - G.setM) % 360 + 540) % 360 - 180);
+    var dh = Math.abs(((ang - G.setH) % 360 + 540) % 360 - 180);
+    dragH = d < geo.R * 0.55 && dh < 40 ? 'h' : (dm <= dh || d > geo.R * 0.55 ? 'm' : 'h');
+    canvas.setPointerCapture(e.pointerId);
+    pointerMove(e);
+    e.preventDefault();
   });
+  function pointerMove(e) {
+    if (!dragH || !G || G.answered || screen !== 'play') return;
+    var p = pointerPos(e);
+    var ang = (Math.atan2(p.x - geo.cx, -(p.y - geo.cy)) * 180 / Math.PI + 360) % 360;
+    var stepDeg = (LEVELS[level].step === 1 ? 1 : 5) * 6;
+    if (dragH === 'm') {
+      var prev = G.setM, nm = Math.round(ang / stepDeg) * stepDeg % 360;
+      var d = ((nm - prev) % 360 + 540) % 360 - 180;
+      G.setM = nm; G.setH = (G.setH + d / 12 + 360) % 360;
+      if (Math.round(nm) !== Math.round(prev)) Snd.tick();
+    } else G.setH = ang;
+    draw();
+  }
+  canvas.addEventListener('pointermove', pointerMove);
+  function pointerUp() {
+    if (dragH === 'h' && G) {
+      var m = G.setM / 6;
+      G.setH = (Math.round((G.setH - m * 0.5) / 30) * 30 + m * 0.5 + 360) % 360;
+      var s = shownTime();
+      announce('Clock shows ' + fmt(s.h, s.m) + '.');
+    }
+    dragH = null; draw();
+  }
+  canvas.addEventListener('pointerup', pointerUp);
+  canvas.addEventListener('pointercancel', pointerUp);
+
+  document.addEventListener('keydown', function (e) {
+    if (e.code === 'KeyM') { toggleSound(); return; }
+    if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (screen === 'play') { pause(); e.preventDefault(); }
+      else if (screen === 'pause') { resume(); e.preventDefault(); }
+      return;
+    }
+    if (screen !== 'play' || !G || G.answered) return;
+    var onButton = e.target && e.target.tagName === 'BUTTON';
+    if (mode === 0) {
+      var k = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[e.code];
+      if (k !== undefined) { Snd.init(); answerRead(k); e.preventDefault(); }
+    } else {
+      var step = LEVELS[level].step === 1 ? 1 : 5;
+      if (e.code === 'ArrowRight') { adjust('m' + step); e.preventDefault(); }
+      else if (e.code === 'ArrowLeft') { adjust('m-' + step); e.preventDefault(); }
+      else if (e.code === 'ArrowUp') { adjust('h1'); e.preventDefault(); }
+      else if (e.code === 'ArrowDown') { adjust('h-1'); e.preventDefault(); }
+      else if (e.code === 'Enter' && !onButton) { Snd.init(); checkSet(); e.preventDefault(); }
+    }
+    if (e.code === 'KeyH') { showHint(); e.preventDefault(); }
+  });
+
+  function toggleSound() {
+    Snd.init(); Snd.setMuted(!Snd.muted); syncSoundBtn();
+    if (!Snd.muted) Snd.click();
+  }
+  ui.btnSound.addEventListener('click', function () { toggleSound(); ui.btnSound.blur(); });
+  ui.btnPause.addEventListener('click', function () { Snd.init(); ui.btnPause.blur(); pause(); });
+  ui.ovPrimary.addEventListener('click', function () {
+    Snd.init(); ui.ovPrimary.blur();
+    if (screen === 'pause') resume(); else startRound(mode);
+  });
+  ui.ovSecondary.addEventListener('click', function () {
+    Snd.init(); ui.ovSecondary.blur();
+    if (screen === 'pause') startRound(mode); else toMenu();
+  });
+  ui.ovMenu.addEventListener('click', function () { Snd.init(); ui.ovMenu.blur(); toMenu(); });
+  $('btn-read').addEventListener('click', function () { Snd.init(); this.blur(); startRound(0); });
+  $('btn-set').addEventListener('click', function () { Snd.init(); this.blur(); startRound(1); });
+
+  // selettori livello nelle due schede, sincronizzati
+  var segBtns = [];
+  Array.prototype.forEach.call(document.querySelectorAll('.seg-level'), function (seg) {
+    LEVELS.forEach(function (lv, i) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = lv.short; b.title = lv.label;
+      b.setAttribute('aria-label', 'Level ' + lv.label);
+      b.addEventListener('click', function () {
+        level = i; store.set('level', level); Snd.init(); Snd.click();
+        syncSegs(); updateRecord(); draw();
+      });
+      seg.appendChild(b); segBtns.push({ b: b, i: i });
+    });
+  });
+  function syncSegs() {
+    segBtns.forEach(function (s) { s.b.setAttribute('aria-pressed', s.i === level ? 'true' : 'false'); });
+  }
+  function updateRecord() {
+    var br = +store.get('best0' + level, 0) || 0, bs = +store.get('best1' + level, 0) || 0;
+    var done = +store.get('done', 0) || 0;
+    ui.record.textContent = (br || bs || done) ?
+      LEVELS[level].label + ' best — Read ' + br + '/10 · Set ' + bs + '/10 · ' + done + ' answered right in all' :
+      'Short hand = hour · long hand = minutes · each number is five minutes.';
+  }
+
+  window.addEventListener('resize', resize);
+  window.addEventListener('pewplay-theme', draw);
+
+  // hook per screenshot e prove headless (arrange deterministico)
+  window.__tellTheTime = {
+    arrange: function (n) {
+      tickT = 42;
+      if (n === 1) {
+        mode = 0; level = 2;
+        G = { qi: 2, right: 2, streak: 2, bestStreak: 2, over: false };
+        screen = 'play';
+        ui.start.classList.add('hidden'); ui.overlay.classList.add('hidden');
+        ui.hud.classList.remove('hidden'); ui.corner.classList.remove('hidden'); ui.card.classList.remove('hidden');
+        G.q = { h: 3, m: 15 }; G.answered = false; G.picked = -1; G.hinted = false;
+        G.opts = [{ h: 3, m: 45 }, G.q, { h: 4, m: 15 }, { h: 3, m: 30 }];
+        G.asWords = true;
+      } else if (n === 2) {
+        mode = 1; level = 3;
+        G = { qi: 4, right: 4, streak: 3, bestStreak: 3, over: false };
+        screen = 'play';
+        ui.start.classList.add('hidden'); ui.overlay.classList.add('hidden');
+        ui.hud.classList.remove('hidden'); ui.corner.classList.remove('hidden'); ui.card.classList.remove('hidden');
+        G.q = { h: 7, m: 35 }; G.answered = false; G.picked = -1; G.hinted = true;
+        G.setM = 35 * 6; G.setH = 7 * 30 + 17.5;
+      } else {
+        mode = 0; level = 4;
+        G = { qi: 7, right: 7, streak: 5, bestStreak: 5, over: false };
+        screen = 'play';
+        ui.start.classList.add('hidden'); ui.overlay.classList.add('hidden');
+        ui.hud.classList.remove('hidden'); ui.corner.classList.remove('hidden'); ui.card.classList.remove('hidden');
+        G.q = { h: 10, m: 47 }; G.answered = false; G.picked = -1; G.hinted = false;
+        G.opts = [{ h: 11, m: 47 }, G.q, { h: 10, m: 42 }, { h: 9, m: 50 }];
+        G.asWords = false;
+        G.picked = 1;
+        G.answered = true; G.ok = true; G.feedT = -100; // resta fermo per lo scatto
+      }
+      renderHud(); renderCard(); layout(); draw();
+    },
+    state: function () {
+      return {
+        screen: screen, mode: mode, level: level,
+        qi: G ? G.qi : -1, right: G ? G.right : 0, streak: G ? G.streak : 0,
+        q: G ? G.q : null, answered: G ? G.answered : false, ok: G ? G.ok : false,
+        opts: G && G.opts ? G.opts : null, asWords: G ? !!G.asWords : false,
+        setH: G ? G.setH : null, setM: G ? G.setM : null,
+        shown: G && mode === 1 ? shownTime() : null,
+        geo: geo, words: words, fmt: fmt
+      };
+    }
+  };
+
+  syncSegs(); updateRecord(); syncSoundBtn();
+  resize();
+  requestAnimationFrame(frame);
 })();
