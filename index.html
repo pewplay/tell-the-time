@@ -1,36 +1,108 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2e4a5a">
   <title>Tell the Time</title>
+  <script src="ui/pewplay-theme.js"></script>
+  <link rel="stylesheet" href="ui/pewplay-ui.css">
   <link rel="stylesheet" href="style.css">
-  <style>:root { --bg: #2e4a5a; --accent: #f2a83a; }</style>
 </head>
 <body>
-  <main id="game-container">
-    <canvas id="game" aria-label="Tell the Time game area"></canvas>
+  <!-- Original PewPlay clock mark: wooden wall clock, cream dial,
+       short hour hand just past three, long red minute hand on three. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-clock" viewBox="0 0 100 100">
+        <rect width="100" height="100" rx="20" fill="#2e4a5a"/>
+        <circle cx="50" cy="50" r="38" fill="#6a3a1a"/>
+        <circle cx="50" cy="50" r="34" fill="#c8a050"/>
+        <circle cx="50" cy="50" r="31" fill="#fff8e2"/>
+        <g font-family="Georgia,serif" font-size="11" font-weight="700" fill="#2a2018" text-anchor="middle">
+          <text x="50" y="31">12</text><text x="72" y="54">3</text>
+          <text x="50" y="77">6</text><text x="28" y="54">9</text>
+        </g>
+        <path d="M50 50 L63 57" stroke="#1a1a2a" stroke-width="5" stroke-linecap="round"/>
+        <path d="M50 50 L71 38" stroke="#c8302a" stroke-width="3.6" stroke-linecap="round"/>
+        <circle cx="50" cy="50" r="3.4" fill="#c8a050"/>
+      </symbol>
+    </defs>
+  </svg>
 
-    <div class="topbar">
-      <button id="pause-btn" class="icon-btn" type="button" aria-label="Pause"></button>
-      <button id="mute-btn" class="icon-btn" type="button" aria-label="Mute"></button>
+  <main id="app">
+    <canvas id="game" role="img" aria-label="A wooden wall clock with a cream dial. In Read the clock, choose the time the hands show; in Set the clock, drag the hands or use the buttons and arrow keys."></canvas>
+    <p id="sr-status" class="sr-only" aria-live="polite"></p>
+
+    <div id="hud" class="hidden">
+      <span id="hud-q" class="chip">Question 1/10</span>
+      <span id="hud-dots" class="chip dots" aria-hidden="true"></span>
+      <span id="hud-right" class="chip">0 right</span>
+      <span id="hud-streak" class="chip hidden"></span>
     </div>
 
-    <!-- Menu / pausa / fine partita -->
-    <div id="overlay" class="overlay">
-      <div class="overlay-content">
-        <h1 id="overlay-title"></h1>
-        <p id="overlay-text"></p>
-        <div id="overlay-choices"></div>
-        <div id="overlay-buttons"></div>
+    <div id="corner" class="hidden">
+      <button id="btn-pause" class="pp-iconbtn" type="button" aria-label="Pause">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
+      </button>
+      <button id="btn-sound" class="pp-iconbtn" type="button" aria-label="Sound on" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7" fill="none" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <section id="card" class="hidden" aria-labelledby="q-title">
+      <h2 id="q-title"></h2>
+      <div id="q-body"></div>
+      <p id="q-sub" aria-live="polite"></p>
+      <div id="q-actions"></div>
+    </section>
+
+    <section id="start" class="pp-start" aria-labelledby="start-title">
+      <div class="pp-start-inner">
+        <header class="pp-start-head">
+          <svg class="pp-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-clock"/></svg>
+          <div>
+            <h1 id="start-title" class="pp-start-title">Tell the Time</h1>
+            <p class="pp-start-lead">Learn to read a real analogue clock, from o&rsquo;clock to any minute. Ten questions a round, up to three stars.</p>
+          </div>
+        </header>
+        <div class="pp-modes">
+          <article class="pp-mode">
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid meet" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#c8d8d0"/><path d="M23 0v90M69 0v90M115 0v90" stroke="rgba(255,255,255,.5)" stroke-width="23"/><circle cx="58" cy="45" r="36" fill="#6a3a1a"/><circle cx="58" cy="45" r="32" fill="#c8a050"/><circle cx="58" cy="45" r="29" fill="#fff8e2"/><g font-family="Georgia,serif" font-size="10" font-weight="700" fill="#2a2018" text-anchor="middle"><text x="58" y="27">12</text><text x="79" y="49">3</text><text x="58" y="70">6</text><text x="37" y="49">9</text></g><path d="M58 45 L70 52" stroke="#1a1a2a" stroke-width="4.4" stroke-linecap="round"/><path d="M58 45 L78 45" stroke="#c8302a" stroke-width="3.2" stroke-linecap="round"/><circle cx="58" cy="45" r="3" fill="#c8a050"/><rect x="104" y="18" width="48" height="16" rx="8" fill="#161622"/><text x="128" y="29.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#fff">3:15</text><rect x="104" y="40" width="48" height="16" rx="8" fill="#fff" stroke="#b9c4be"/><text x="128" y="51.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#2a3a42">3:45</text><rect x="104" y="62" width="48" height="16" rx="8" fill="#fff" stroke="#b9c4be"/><text x="128" y="73.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#2a3a42">4:15</text></svg>
+            <h2 class="pp-mode-title">Read the clock</h2>
+            <p class="pp-mode-text">The hands show a time: pick the right answer, in numbers or in words.</p>
+            <div class="pp-seg seg-level" role="group" aria-label="Level, read the clock"></div>
+            <button id="btn-read" class="pp-btn primary" type="button">Start reading</button>
+          </article>
+          <article class="pp-mode">
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid meet" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#22333f"/><path d="M23 0v90M69 0v90M115 0v90" stroke="rgba(255,255,255,.06)" stroke-width="23"/><circle cx="58" cy="45" r="36" fill="#6a3a1a"/><circle cx="58" cy="45" r="32" fill="#c8a050"/><circle cx="58" cy="45" r="29" fill="#fff8e2"/><g font-family="Georgia,serif" font-size="10" font-weight="700" fill="#2a2018" text-anchor="middle"><text x="58" y="27">12</text><text x="79" y="49">3</text><text x="58" y="70">6</text><text x="37" y="49">9</text></g><path d="M58 45 L44 58" stroke="#1a1a2a" stroke-width="4.4" stroke-linecap="round"/><path d="M58 45 L43 65" stroke="#c8302a" stroke-width="3.2" stroke-linecap="round"/><circle cx="58" cy="45" r="3" fill="#c8a050"/><rect x="104" y="14" width="48" height="20" rx="10" fill="#f2a83a"/><text x="128" y="28" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="900" fill="#3a2404">7:35</text><path d="M112 52 q16 -12 32 0" fill="none" stroke="#f2a83a" stroke-width="3" stroke-linecap="round"/><path d="M144 52 l-8 -1 l4 7 z" fill="#f2a83a"/><text x="126" y="74" text-anchor="middle" font-family="system-ui,sans-serif" font-size="8.5" font-weight="750" fill="#c8d8d0">drag the hands</text></svg>
+            <h2 class="pp-mode-title">Set the clock</h2>
+            <p class="pp-mode-text">You are given a time: drag the red minute hand and the short hour hand into place.</p>
+            <div class="pp-seg seg-level" role="group" aria-label="Level, set the clock"></div>
+            <button id="btn-set" class="pp-btn primary" type="button">Start setting</button>
+          </article>
+        </div>
+        <p id="record" class="pp-start-foot"></p>
+      </div>
+    </section>
+
+    <div id="overlay" class="pp-overlay hidden">
+      <div class="pp-panel" role="dialog" aria-labelledby="ov-name">
+        <div class="pp-head">
+          <svg class="pp-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-clock"/></svg>
+          <div id="ov-title" class="pp-eyebrow"></div>
+          <h1 id="ov-name" class="pp-title">Tell the Time</h1>
+        </div>
+        <p id="ov-text" class="pp-text"></p>
+        <div id="actions" class="pp-actions">
+          <button id="ov-primary" class="pp-btn primary" type="button">Resume</button>
+          <button id="ov-secondary" class="pp-btn" type="button">Restart round</button>
+          <button id="ov-menu" class="pp-btn" type="button">Main menu</button>
+        </div>
       </div>
     </div>
   </main>
 
-  <!-- Percorsi SEMPRE relativi: il gioco viene pubblicato in /<nome-repo>/play/ -->
-  <script>window.PP_INFO = {"howToPlay": "Read the clock: look at the hands and tap the time they show. Set the clock: drag the minute hand and the hour hand to the given time, then press Check. Ten questions per round.", "controls": [{"input": "Tap an answer", "action": "Choose the time"}, {"input": "Drag a hand", "action": "Move the clock hands"}, {"input": "1-4", "action": "Answer with the keyboard"}, {"input": "Enter", "action": "Check the clock"}, {"input": "Esc / P", "action": "Pause"}], "tips": ["The short hand shows the hour, the long hand shows the minutes.", "When the long hand points at 6, it is half past.", "Each number on the dial is five minutes for the long hand.", "Past a half hour the short hand is closer to the next hour."]};</script>
-  <script src="kit.js"></script>
-  <script src="art.js"></script>
   <script src="game.js"></script>
 </body>
 </html>
