@@ -97,7 +97,8 @@ html[data-theme="dark"] #q-sub.bad { color: #ff9d8a; }
 .now-time { font-size: 15px; font-weight: 800; color: #c8302a; }
 html[data-theme="dark"] .now-time { color: #ff8a70; }
 
-#q-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#q-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#q-actions .pp-btn { min-width: 0; }
 #q-actions .pp-btn { min-height: 52px; font-size: 16px; }
 #q-actions .span2 { grid-column: 1 / -1; }
 #q-actions .opt { display: flex; align-items: center; justify-content: center; gap: 10px; }
