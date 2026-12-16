@@ -2,8 +2,8 @@
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Tell the Time",
   "description": "Learn to read an analogue clock: pick the right time or drag the hands, from o'clock to any minute. Free educational clock game in your browser.",
-  "about": "Tell the Time helps children and beginners learn to read a traditional analogue clock. A handsome wall clock with a wooden case, a cream dial and a glass front hangs on a papered wall, with its second hand quietly ticking round.\n\nIn Read the clock, the hands show a time and you choose the right answer from four. Answers are written in digits like 3:15 or in words like quarter past three, so both ways of telling the time are practised. After every answer the game explains it in plain words: where the long hand points, how many minutes that is, and how far the short hand has travelled. In Set the clock, you are given a time and must drag the long red minute hand and the short hour hand into place yourself; as the minute hand goes round, the hour hand moves along with it just like a real clock. Buttons and arrow keys move the hands too, and a Hint button helps without giving the answer away.\n\nStart with o'clock times, then move on to half past, quarters, five-minute steps and finally any minute. On the easier levels the minutes are printed around the rim as a helper. Each round has ten questions and earns up to three stars.",
-  "howToPlay": "Read the clock: look at the hands and tap the time they show. Set the clock: drag the minute hand and the hour hand to the given time (or use the buttons and arrow keys), then press Check. Press Hint if you get stuck. Ten questions per round.",
+  "about": "Tell the Time helps children and beginners learn to read a traditional analogue clock. A handsome wall clock with a wooden case, a cream dial and a glass front hangs on a papered wall, with its second hand quietly ticking round.\n\nIn Read the clock, the hands show a time and you choose the right answer from four. Answers are written in digits like 3:15 or in words like quarter past three, so both ways of telling the time are practised. After every answer the game explains it in plain words: where the long hand points, how many minutes that is, and how far the short hand has travelled. In Set the clock, you are given a time and must drag the long red minute hand and the short hour hand into place yourself; as the minute hand goes round, the hour hand moves along with it just like a real clock. Buttons and arrow keys move the hands too, and a Hint button helps without giving the answer away.\n\nStart with o'clock times, then move on to half past, quarters, five-minute steps and finally any minute. On the easier levels the minutes are printed around the rim as a helper. Each round has ten questions and earns up to three stars. The big scoreboard at the top shows the question, your progress dots and how many you have right, with the mode and level top-left; the red button top-right switches to fullscreen.",
+  "howToPlay": "Read the clock: look at the hands and tap the time they show. Set the clock: drag the minute hand and the hour hand to the given time (or use the buttons and arrow keys), then press Check. Press Hint if you get stuck. Ten questions per round. The scoreboard at the top tracks the question and your right answers. Use the red button top-right for fullscreen.",
   "controls": [
     {
       "input": "Tap an answer / 1-4",
@@ -26,8 +26,12 @@
       "action": "Hint"
     },
     {
+      "input": "Red button top-right",
+      "action": "Fullscreen on/off"
+    },
+    {
       "input": "Esc / P",
-      "action": "Pause"
+      "action": "Pause (Esc leaves fullscreen first)"
     },
     {
       "input": "M",
@@ -52,6 +56,10 @@
     {
       "question": "Does it use 12 or 24 hour time?",
       "answer": "It uses the 12-hour times shown on an analogue clock, written in digits and in words."
+    },
+    {
+      "question": "How do I play in fullscreen?",
+      "answer": "Tap the red button at the top right. It works in the menu and during a round; press Esc or tap it again to come back. On iPhone Safari, where element fullscreen is not available, the button is hidden."
     }
   ],
   "category": "Educational",

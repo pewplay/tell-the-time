@@ -6,7 +6,7 @@ Learn to read an analogue clock: pick the right time or drag the hands, from o'c
 
 ## How to play
 
-Read the clock: look at the hands and tap the time they show. Set the clock: drag the minute hand and the hour hand to the given time (or use the buttons and arrow keys), then press Check. Press Hint if you get stuck. Ten questions per round.
+Read the clock: look at the hands and tap the time they show. Set the clock: drag the minute hand and the hour hand to the given time (or use the buttons and arrow keys), then press Check. Press Hint if you get stuck. Ten questions per round. The big scoreboard at the top shows the question, progress dots and right answers, with the mode and level top-left.
 
 | Input | Action |
 |---|---|
@@ -15,7 +15,8 @@ Read the clock: look at the hands and tap the time they show. Set the clock: dra
 | Arrow keys | Minute hand left/right, hour hand up/down |
 | Enter | Check the clock |
 | H | Hint |
-| Esc / P | Pause |
+| Red button top-right | Fullscreen on/off |
+| Esc / P | Pause (Esc leaves fullscreen first) |
 | M | Sound on/off |
 
 ## Run it locally

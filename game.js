@@ -7,7 +7,12 @@
 //  dalle ore intere ai singoli minuti, 10 domande, stelle 5/8/10.
 //  Guscio comune pp-start/pp-panel, carta domanda DOM con pulsanti
 //  veri, spiegazione dopo ogni risposta, pulsante Hint, tema
-//  chiaro/scuro. Vecchie chiavi localStorage preservate:
+//  chiaro/scuro. Rifacimento profondo (16/12/2026): zero barre,
+//  modalità in alto a sinistra, scoreboard grande in alto al centro
+//  (domanda, puntini, risposte giuste), fullscreen rosso in alto a
+//  destra anche nel menu (nascosto se non supportato/rifiutato,
+//  Esc esce dal fullscreen senza pausa), niente chip/pillole.
+//  Vecchie chiavi localStorage preservate:
 //  mode, level, best<mode><level>, done, played, muted.
 // ================================================================
 (function () {
@@ -37,8 +42,10 @@
   var $ = function (id) { return document.getElementById(id); };
   var canvas = $('game'), ctx = canvas.getContext('2d');
   var ui = {
-    hud: $('hud'), hudQ: $('hud-q'), hudDots: $('hud-dots'), hudRight: $('hud-right'), hudStreak: $('hud-streak'),
-    corner: $('corner'), btnPause: $('btn-pause'), btnSound: $('btn-sound'),
+    hudMode: $('hud-mode'), hudModeName: $('hud-mode-name'), hudModeSub: $('hud-mode-sub'),
+    scoreboard: $('scoreboard'), sbQ: $('sb-q'), sbLevel: $('sb-level'),
+    sbDots: $('sb-dots'), sbStreak: $('sb-streak'), sbRight: $('sb-right'),
+    corner: $('corner'), btnFs: $('btn-fullscreen'), btnPause: $('btn-pause'), btnSound: $('btn-sound'),
     card: $('card'), qTitle: $('q-title'), qBody: $('q-body'), qSub: $('q-sub'), qActions: $('q-actions'),
     start: $('start'), record: $('record'),
     overlay: $('overlay'), ovTitle: $('ov-title'), ovText: $('ov-text'),
@@ -177,16 +184,20 @@
     screen = 'play';
     ui.start.classList.add('hidden');
     ui.overlay.classList.add('hidden');
-    ui.hud.classList.remove('hidden');
-    ui.corner.classList.remove('hidden');
+    ui.hudMode.classList.remove('hidden');
+    ui.scoreboard.classList.remove('hidden');
+    ui.btnPause.classList.remove('hidden');
     ui.card.classList.remove('hidden');
+    ui.hudModeName.textContent = mode ? 'Set the clock' : 'Read the clock';
+    ui.hudModeSub.textContent = LEVELS[level].label + ' · 10 questions';
     newQ(); draw();
   }
   function toMenu() {
     screen = 'start'; G = null;
     ui.overlay.classList.add('hidden');
-    ui.hud.classList.add('hidden');
-    ui.corner.classList.add('hidden');
+    ui.hudMode.classList.add('hidden');
+    ui.scoreboard.classList.add('hidden');
+    ui.btnPause.classList.add('hidden');
     ui.card.classList.add('hidden');
     ui.start.classList.remove('hidden');
     syncSegs(); updateRecord(); draw();
@@ -223,6 +234,7 @@
     ui.ovPrimary.textContent = 'Play again';
     ui.ovSecondary.textContent = 'Main menu';
     ui.ovMenu.classList.add('hidden');
+    ui.btnPause.classList.add('hidden');
     ui.overlay.classList.remove('hidden');
     announce('Round over. ' + G.right + ' of ' + QN + ' right, ' + stars + ' stars.');
     draw();
@@ -252,13 +264,15 @@
   // ── CARTA DOM ─────────────────────────────────────────────────
   function renderHud() {
     if (!G) return;
-    ui.hudQ.textContent = 'Question ' + Math.min(G.qi + 1, QN) + '/' + QN;
+    ui.sbQ.textContent = Math.min(G.qi + 1, QN) + '/' + QN;
+    ui.sbLevel.textContent = LEVELS[level].label;
     var dots = '';
     for (var i = 0; i < QN; i++) dots += '<i class="' + (i < G.qi ? 'done' : i === G.qi ? 'now' : '') + '"></i>';
-    ui.hudDots.innerHTML = dots;
-    ui.hudRight.textContent = G.right + ' right';
-    if (G.streak >= 2) { ui.hudStreak.textContent = '★ streak ' + G.streak; ui.hudStreak.classList.remove('hidden'); }
-    else ui.hudStreak.classList.add('hidden');
+    ui.sbDots.innerHTML = dots;
+    ui.sbRight.textContent = G.right;
+    ui.sbStreak.textContent = G.streak >= 2 ? '★ streak ' + G.streak : 'earn up to 3 stars';
+    ui.hudModeName.textContent = mode ? 'Set the clock' : 'Read the clock';
+    ui.hudModeSub.textContent = LEVELS[level].label + ' · 10 questions';
   }
   function subText() {
     if (G.answered) return (G.ok ? '✓ Right! ' : '✕ Not quite. ') + explain(G.q.h, G.q.m);
@@ -352,11 +366,14 @@
   function layout() {
     var land = W > H * 1.1;
     if (land) {
-      var cardW = Math.min(350, W * 0.34), avail = W - cardW - 32;
-      geo = { land: true, R: Math.min(avail * 0.42, H * 0.385), cx: avail / 2, cy: H * 0.54 };
+      var cardW = Math.min(350, W * 0.34), avail = W - cardW - 48;
+      var small = H < 520;
+      geo = { land: true, R: Math.min(avail * 0.42, H * (small ? 0.33 : 0.36)),
+              cx: avail / 2 + 12, cy: H * (small ? 0.58 : 0.57) };
     } else {
-      var R = Math.min(W * 0.42, Math.max(84, (H - 330) / 2.28));
-      geo = { land: false, R: R, cx: W / 2, cy: Math.max(62 + R * 1.14, (56 + H - 292) / 2) };
+      /* scoreboard on row two, plaque at the bottom: clock between */
+      var R = Math.min(W * 0.40, Math.max(84, (H - 168 - 350) / 2.24));
+      geo = { land: false, R: R, cx: W / 2, cy: 168 + R * 1.14 };
     }
   }
   function wall() {
@@ -375,6 +392,16 @@
         ctx.beginPath(); ctx.arc(xx + Math.cos(a) * 3, y + Math.sin(a) * 3 + oy, 2.2, 0, 7); ctx.fill();
       }
     }
+    /* picture rail near the top, wooden skirting along the floor */
+    ctx.fillStyle = dark ? 'rgba(200,160,80,.28)' : 'rgba(106,58,26,.35)';
+    ctx.fillRect(0, H * 0.055, W, 3);
+    var skirtH = Math.max(26, H * 0.055);
+    var skirt = ctx.createLinearGradient(0, H - skirtH, 0, H);
+    if (dark) { skirt.addColorStop(0, '#3d2716'); skirt.addColorStop(1, '#241610'); }
+    else { skirt.addColorStop(0, '#8a5a2e'); skirt.addColorStop(1, '#6a3a1a'); }
+    ctx.fillStyle = skirt; ctx.fillRect(0, H - skirtH, W, skirtH);
+    ctx.fillStyle = dark ? 'rgba(255,220,170,.18)' : 'rgba(255,240,210,.4)';
+    ctx.fillRect(0, H - skirtH, W, 3);
     var g = ctx.createRadialGradient(W * 0.4, H * 0.4, 0, W / 2, H / 2, Math.max(W, H) * 0.78);
     g.addColorStop(0, dark ? 'rgba(255,220,170,.07)' : 'rgba(255,240,210,.25)');
     g.addColorStop(1, dark ? 'rgba(0,0,0,.42)' : 'rgba(30,40,40,.32)');
@@ -565,6 +592,7 @@
   document.addEventListener('keydown', function (e) {
     if (e.code === 'KeyM') { toggleSound(); return; }
     if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (e.code === 'Escape' && fsElement()) return; // Esc esce dal fullscreen, niente pausa
       if (screen === 'play') { pause(); e.preventDefault(); }
       else if (screen === 'pause') { resume(); e.preventDefault(); }
       return;
@@ -590,6 +618,32 @@
     if (!Snd.muted) Snd.click();
   }
   ui.btnSound.addEventListener('click', function () { toggleSound(); ui.btnSound.blur(); });
+
+  // fullscreen: pulsante rosso dentro il gioco, anche in menu.
+  // Safari iPhone non ha il fullscreen degli elementi: nascosto.
+  // Se la richiesta viene rifiutata (iframe) si nasconde.
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function fsSupported() {
+    var el = document.documentElement;
+    return !!((document.fullscreenEnabled || document.webkitFullscreenEnabled) &&
+              (el.requestFullscreen || el.webkitRequestFullscreen));
+  }
+  function syncFs() { ui.btnFs.setAttribute('aria-label', fsElement() ? 'Exit fullscreen' : 'Enter fullscreen'); }
+  if (!fsSupported()) ui.btnFs.classList.add('hidden');
+  document.addEventListener('fullscreenchange', syncFs);
+  document.addEventListener('webkitfullscreenchange', syncFs);
+  ui.btnFs.addEventListener('click', function () {
+    ui.btnFs.blur();
+    try {
+      var pr;
+      if (fsElement()) pr = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen();
+      else {
+        var el = document.documentElement;
+        pr = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen();
+      }
+      if (pr && pr.catch) pr.catch(function () { ui.btnFs.classList.add('hidden'); });
+    } catch (err) { ui.btnFs.classList.add('hidden'); }
+  });
   ui.btnPause.addEventListener('click', function () { Snd.init(); ui.btnPause.blur(); pause(); });
   ui.ovPrimary.addEventListener('click', function () {
     Snd.init(); ui.ovPrimary.blur();
@@ -640,7 +694,7 @@
         G = { qi: 2, right: 2, streak: 2, bestStreak: 2, over: false };
         screen = 'play';
         ui.start.classList.add('hidden'); ui.overlay.classList.add('hidden');
-        ui.hud.classList.remove('hidden'); ui.corner.classList.remove('hidden'); ui.card.classList.remove('hidden');
+        ui.hudMode.classList.remove('hidden'); ui.scoreboard.classList.remove('hidden'); ui.btnPause.classList.remove('hidden'); ui.card.classList.remove('hidden');
         G.q = { h: 3, m: 15 }; G.answered = false; G.picked = -1; G.hinted = false;
         G.opts = [{ h: 3, m: 45 }, G.q, { h: 4, m: 15 }, { h: 3, m: 30 }];
         G.asWords = true;
@@ -649,7 +703,7 @@
         G = { qi: 4, right: 4, streak: 3, bestStreak: 3, over: false };
         screen = 'play';
         ui.start.classList.add('hidden'); ui.overlay.classList.add('hidden');
-        ui.hud.classList.remove('hidden'); ui.corner.classList.remove('hidden'); ui.card.classList.remove('hidden');
+        ui.hudMode.classList.remove('hidden'); ui.scoreboard.classList.remove('hidden'); ui.btnPause.classList.remove('hidden'); ui.card.classList.remove('hidden');
         G.q = { h: 7, m: 35 }; G.answered = false; G.picked = -1; G.hinted = true;
         G.setM = 35 * 6; G.setH = 7 * 30 + 17.5;
       } else {
@@ -657,7 +711,7 @@
         G = { qi: 7, right: 7, streak: 5, bestStreak: 5, over: false };
         screen = 'play';
         ui.start.classList.add('hidden'); ui.overlay.classList.add('hidden');
-        ui.hud.classList.remove('hidden'); ui.corner.classList.remove('hidden'); ui.card.classList.remove('hidden');
+        ui.hudMode.classList.remove('hidden'); ui.scoreboard.classList.remove('hidden'); ui.btnPause.classList.remove('hidden'); ui.card.classList.remove('hidden');
         G.q = { h: 10, m: 47 }; G.answered = false; G.picked = -1; G.hinted = false;
         G.opts = [{ h: 11, m: 47 }, G.q, { h: 10, m: 42 }, { h: 9, m: 50 }];
         G.asWords = false;
